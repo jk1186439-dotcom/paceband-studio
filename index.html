@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>逐公里 PaceBand｜马拉松配速补给腕带</title>
+<meta name="description" content="输入目标成绩，生成逐公里配速表、补给时间轴、关门余量与可打印配速腕带。负分段、起跑拥堵、补给站停顿都算进去。纯本地离线PWA。">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#fdf3e7">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="hero">
+  <div class="brand"><img src="assets/icon.svg" alt="" width="46" height="46">
+    <div><h1>逐公里 <span>PaceBand</span></h1><p>目标成绩填进来：每一公里跑多少、几点吃胶、腕带打印出来戴手上。</p></div>
+  </div>
+  <div class="hero-stats" id="heroStats" aria-live="polite"></div>
+</header>
+
+<main>
+  <section class="card">
+    <div class="card-head"><h2>① 比赛与目标</h2>
+      <div class="btn-row">
+        <button id="btnSample" type="button">虚构示例</button>
+        <button id="btnReset" type="button">重置</button>
+        <button id="btnTheme" type="button" aria-label="切换深浅色">深色</button>
+      </div>
+    </div>
+    <label class="sr" for="raceName">赛事名称</label>
+    <input id="raceName" type="text" placeholder="赛事名称（可选，如：春季全马）" maxlength="40">
+    <div class="chips" id="distChips" role="group" aria-label="距离">
+      <button type="button" data-dist="5">5K</button>
+      <button type="button" data-dist="10">10K</button>
+      <button type="button" data-dist="21.0975">半马</button>
+      <button type="button" data-dist="42.195" class="on">全马</button>
+      <button type="button" data-dist="50">50K</button>
+    </div>
+    <div class="grid3">
+      <label>距离 km<input id="distInput" type="number" min="1" max="200" step="0.001" value="42.195"></label>
+      <label>目标成绩（芯片）<input id="goalInput" type="text" inputmode="numeric" value="3:59:59" placeholder="如 3:59:59"></label>
+      <label>出发延迟 秒<input id="delayInput" type="number" min="0" max="3600" step="10" value="120"></label>
+    </div>
+    <div class="grid3">
+      <label>分段策略
+        <select id="strategySel">
+          <option value="even">匀速</option>
+          <option value="negative" selected>负分段（后半加速）</option>
+          <option value="positive">正分段（后半减速）</option>
+        </select>
+      </label>
+      <label>前后半配速差 %<input id="splitInput" type="number" min="0" max="15" step="0.5" value="2"></label>
+      <label>起跑拥堵预留 秒<input id="crowdInput" type="number" min="0" max="600" step="5" value="45"></label>
+    </div>
+    <div class="grid3">
+      <label>补给站间隔 km<input id="aidInput" type="number" min="0" max="50" step="0.5" value="5"></label>
+      <label>每站停顿 秒<input id="stopInput" type="number" min="0" max="600" step="5" value="20"></label>
+      <label>比赛日气温 °C<input id="tempInput" type="number" min="-10" max="45" step="1" value="18"></label>
+    </div>
+    <p class="hint" id="heatHint"></p>
+    <p class="hint">拥堵与停顿都计入目标总时间，移动配速会自动相应加快。数据只存本机浏览器，不上传。</p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>② 补给计划</h2></div>
+    <div class="grid3">
+      <label>碳水目标 g/小时<input id="carbInput" type="number" min="0" max="120" step="5" value="60"></label>
+      <label>每支胶碳水 g<input id="gelInput" type="number" min="5" max="60" step="1" value="25"></label>
+      <label>第一支胶 分钟<input id="firstGelInput" type="number" min="0" max="240" step="5" value="40"></label>
+    </div>
+    <label class="check"><input id="caffeineInput" type="checkbox" checked> 终点前约60分钟安排一支咖啡因胶（经验做法，按自己肠胃耐受调整）</label>
+    <div id="fuelOut" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>③ 逐公里配速表</h2>
+      <div class="btn-row">
+        <button id="btnCopy" type="button">复制计划</button>
+        <button id="btnCsv" type="button">下载CSV</button>
+      </div>
+    </div>
+    <div id="checkpoints" class="checkpoints"></div>
+    <div class="chart" id="paceChart" aria-hidden="true"></div>
+    <div class="table-wrap"><table id="splitTable">
+      <thead><tr><th>公里</th><th>本公里</th><th>累计</th><th>移动配速</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>④ 赛中测算：还追得回来吗</h2></div>
+    <div class="grid3">
+      <label>现在到第几公里<input id="liveKm" type="number" min="0.1" step="0.1" value="30"></label>
+      <label>已用时（芯片）<input id="liveTime" type="text" inputmode="numeric" value="2:52:00"></label>
+      <label>&nbsp;<button id="btnLive" type="button" class="primary">测算</button></label>
+    </div>
+    <div id="liveOut" aria-live="polite"></div>
+    <h3>关门时间余量</h3>
+    <div class="grid3" id="cutoffRows">
+      <label>关门点1 km<input class="cut-km" type="number" min="0" step="0.5" value="21.1"></label>
+      <label>关门时刻（芯片）<input class="cut-time" type="text" inputmode="numeric" value="3:00:00"></label>
+      <label>关门点2 km<input class="cut-km" type="number" min="0" step="0.5" value="35"></label>
+      <label>关门时刻（芯片）<input class="cut-time" type="text" inputmode="numeric" value="5:00:00"></label>
+      <label>终点关门 km<input class="cut-km" type="number" min="0" step="0.5" value="42.195"></label>
+      <label>关门时刻（芯片）<input class="cut-time" type="text" inputmode="numeric" value="6:00:00"></label>
+    </div>
+    <div id="cutoffOut"></div>
+  </section>
+
+  <section class="card print-area">
+    <div class="card-head"><h2>⑤ 配速腕带（打印戴手上）</h2>
+      <div class="btn-row">
+        <label class="inline">B计划慢 <input id="planBPct" type="number" min="0" max="30" step="1" value="3"> %</label>
+        <button id="btnPrint" type="button" class="primary">打印腕带</button>
+      </div>
+    </div>
+    <p class="hint">A4、100%比例打印，量一下校正线应为5cm；沿虚线裁下，透明胶带两面封好防汗。含A目标与B保底两条。</p>
+    <div id="wristbands"></div>
+    <div class="calib"><span>校正线 5cm</span></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>备份</h2>
+      <div class="btn-row">
+        <button id="btnExport" type="button">导出JSON</button>
+        <button id="btnImport" type="button">导入JSON</button>
+        <input id="fileInput" type="file" accept="application/json" hidden>
+      </div>
+    </div>
+    <p class="hint">补给与高温调整为经验估算，不替代医疗建议与赛事官方关门规则；请以赛事规程为准，身体不适立即停下求助。</p>
+  </section>
+</main>
+<footer>逐公里 PaceBand · 纯本地离线 · <a href="https://github.com/jk1186439-dotcom/paceband-studio">GitHub</a></footer>
+<div class="toast" id="toast" role="status"></div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
